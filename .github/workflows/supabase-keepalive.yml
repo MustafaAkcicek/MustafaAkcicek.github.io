@@ -1,12 +1,12 @@
 name: Supabase keepalive
 
-# THEOCIDE hata raporu veritabani (Supabase ucretsiz plan) 7 gun hareketsiz kalinca durduruluyor.
-# Bu is her 3 gunde bir kucuk bir sorgu atarak projeyi uyanik tutar.
+# THEOCIDE veritabani (Supabase ucretsiz plan) 7 gun hareketsiz kalinca durduruluyor.
+# Bu is HER GUN veritabanina kucuk bir kayit yazar ve okur; boylece proje hep aktif sayilir.
 # Gerekli: repo Settings > Secrets and variables > Actions > SUPABASE_ANON_KEY
 
 on:
   schedule:
-    - cron: '17 6 */3 * *'
+    - cron: '17 6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -16,20 +16,27 @@ jobs:
   ping:
     runs-on: ubuntu-latest
     steps:
-      - name: Ping Supabase
+      - name: Write + read Supabase
         env:
           KEY: ${{ secrets.SUPABASE_ANON_KEY }}
         run: |
-          code=$(curl -s -o /dev/null -w "%{http_code}" "https://lvkvsmaevehcpvfnfsxq.supabase.co/rest/v1/diag?select=session&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
-          echo "Supabase HTTP $code"
-          test "$code" -lt 500
+          U="https://lvkvsmaevehcpvfnfsxq.supabase.co/rest/v1/diag"
+          for i in 1 2 3; do
+            w=$(curl -s -o /dev/null -w "%{http_code}" -X POST "$U" -H "apikey: $KEY" -H "Authorization: Bearer $KEY" -H "Content-Type: application/json" -H "Prefer: return=minimal" -d "{\"session\":\"keepalive\",\"version\":\"bot\",\"platform\":\"github\",\"step\":\"keepalive\",\"detail\":\"$(date -u +%FT%TZ)\"}")
+            r=$(curl -s -o /dev/null -w "%{http_code}" "$U?select=session&limit=1" -H "apikey: $KEY" -H "Authorization: Bearer $KEY")
+            echo "write HTTP $w, read HTTP $r"
+            if [ "$w" -lt 300 ]; then exit 0; fi
+            sleep 20
+          done
+          echo "::error::Supabase yazma basarisiz (proje durmus olabilir)"
+          exit 1
       # GitHub, 60 gun hareketsiz depolarda zamanli isleri kapatiyor; ayda bir kucuk bir kayit atilir.
       - uses: actions/checkout@v4
         if: github.event_name == 'schedule'
       - name: Monthly heartbeat commit
         if: github.event_name == 'schedule'
         run: |
-          if [ "$(date +%d)" -le 03 ]; then
+          if [ "$(date +%d)" = "01" ]; then
             date -u +%Y-%m-%dT%H:%M:%SZ > .keepalive
             git config user.name "keepalive-bot"
             git config user.email "actions@users.noreply.github.com"
